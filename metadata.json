@@ -1,0 +1,6 @@
+{
+  "name": "CartBill",
+  "description": "Offline food cart billing & Bluetooth thermal printer POS for Mini Pancakes & French Fries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

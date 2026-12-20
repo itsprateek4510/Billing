@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CartBill</string>
+    <string name="default_shop_name">My Food Cart</string>
+    <string name="cd_app_hero">Golden mini pancakes and crispy french fries on a food cart counter</string>
+    <string name="cd_pancakes">Mini pancakes category</string>
+    <string name="cd_fries">French fries category</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_add">Add</string>
+    <string name="cd_edit">Edit</string>
+    <string name="cd_delete">Delete</string>
+    <string name="cd_remove">Remove item</string>
+    <string name="cd_increase_qty">Increase quantity</string>
+    <string name="cd_decrease_qty">Decrease quantity</string>
+    <string name="cd_print">Print receipt</string>
+    <string name="cd_printer">Printer settings</string>
+    <string name="cd_menu">Manage menu</string>
+    <string name="cd_history">Bill history</string>
+    <string name="cd_sales">Daily sales</string>
+    <string name="cd_settings">Settings and backup</string>
+    <string name="cd_move_up">Move item up</string>
+    <string name="cd_move_down">Move item down</string>
+    <string name="cd_product_photo">Product photo</string>
+    <string name="cd_add_photo">Select product photo</string>
+    <string name="cd_clear_photo">Remove product photo</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_cart">Current order</string>
+    <string name="cd_bluetooth">Bluetooth printer status</string>
+    <string name="label_new_bill">New Bill</string>
+    <string name="label_manage_menu">Manage Menu</string>
+    <string name="label_bill_history">Bill History</string>
+    <string name="label_printer_settings">Printer Settings</string>
+    <string name="label_daily_sales">Daily Sales</string>
+    <string name="label_backup_settings">Settings &amp; Backup</string>
+    <string name="label_complete_bill">Complete Bill</string>
+    <string name="label_add_custom_item">Custom Item</string>
+    <string name="label_save_to_menu">Save to Menu</string>
+    <string name="msg_empty_bill">Add at least one item before completing the bill.</string>
+    <string name="msg_invalid_price">Enter a valid price greater than zero.</string>
+    <string name="msg_invalid_quantity">Enter a valid quantity greater than zero.</string>
+    <string name="msg_bill_saved_print_ok">Bill #%1$d saved and receipt printed!</string>
+    <string name="msg_bill_saved_print_fail">Bill #%1$d saved! Printing failed: %2$s</string>
+    <string name="msg_bill_saved_no_printer">Bill #%1$d saved! Connect a printer to print receipt.</string>
+</resources>
