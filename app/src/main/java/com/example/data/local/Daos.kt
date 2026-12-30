@@ -7,6 +7,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import com.example.util.DiscountTypes
+import com.example.util.MoneyMath
 import kotlinx.coroutines.flow.Flow
 import java.math.BigDecimal
 
@@ -145,6 +147,10 @@ interface BillDao {
     suspend fun createBillTransaction(
         createdAtMillis: Long,
         dateKey: String,
+        subtotalAmount: BigDecimal,
+        discountType: String = DiscountTypes.NONE,
+        discountValue: BigDecimal = MoneyMath.ZERO,
+        discountAmount: BigDecimal = MoneyMath.ZERO,
         totalAmount: BigDecimal,
         itemCount: Int,
         shopNameSnapshot: String,
@@ -161,7 +167,11 @@ interface BillDao {
                 shopNameSnapshot = shopNameSnapshot,
                 printStatus = BillEntity.PRINT_STATUS_PENDING,
                 printError = null,
-                printCount = 0
+                printCount = 0,
+                subtotalAmount = subtotalAmount,
+                discountType = discountType,
+                discountValue = discountValue,
+                discountAmount = discountAmount
             )
         )
         insertBillItems(items.map { it.copy(id = 0L, billId = billId) })

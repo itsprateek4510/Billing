@@ -228,6 +228,9 @@ fun BillHistoryScreen(
                     } else {
                         "${item.productNameSnapshot} (${item.variationNameSnapshot})"
                     }
+                    val hasItemDisc = item.discountAmount > java.math.BigDecimal.ZERO &&
+                        com.example.util.MoneyMath.hasDiscount(item.discountType, item.discountValue)
+                    val grossLine = MoneyMath.lineTotal(item.quantity, item.unitPriceSnapshot)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -244,16 +247,61 @@ fun BillHistoryScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (hasItemDisc) {
+                                Text(
+                                    text = "Discount (${MoneyMath.formatDiscountLabel(item.discountType, item.discountValue, settings.currencySymbol)}): -${MoneyMath.formatAmount(item.discountAmount, settings.currencySymbol)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
                         }
-                        Text(
-                            text = MoneyMath.formatAmount(item.lineTotal, settings.currencySymbol),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (hasItemDisc) {
+                                Text(
+                                    text = MoneyMath.formatAmount(grossLine, settings.currencySymbol),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = MoneyMath.formatAmount(item.lineTotal, settings.currencySymbol),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
 
                 HorizontalDivider()
+
+                val hasBillDisc = bwi.bill.discountAmount > java.math.BigDecimal.ZERO &&
+                    com.example.util.MoneyMath.hasDiscount(bwi.bill.discountType, bwi.bill.discountValue)
+                if (hasBillDisc) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Subtotal", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(MoneyMath.formatAmount(bwi.bill.subtotalAmount, settings.currencySymbol), style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Bill Discount (${MoneyMath.formatDiscountLabel(bwi.bill.discountType, bwi.bill.discountValue, settings.currencySymbol)})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        Text(
+                            text = "-${MoneyMath.formatAmount(bwi.bill.discountAmount, settings.currencySymbol)}",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

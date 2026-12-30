@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestaurantMenu
@@ -82,11 +83,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.AppSettings
+import com.example.data.local.BillDiscountState
 import com.example.data.local.BillEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.DraftCartItemEntity
@@ -96,6 +99,7 @@ import com.example.printer.EscPosFormatter
 import com.example.printer.PrinterState
 import com.example.ui.CheckoutResultState
 import com.example.ui.components.CartBillTopBar
+import com.example.ui.components.DiscountDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ReceiptPaperCard
 import com.example.util.MoneyMath
@@ -109,6 +113,9 @@ fun QuickBillScreen(
     categories: List<CategoryEntity>,
     products: List<ProductWithVariations>,
     cartItems: List<DraftCartItemEntity>,
+    cartSubtotal: BigDecimal,
+    billDiscount: BillDiscountState,
+    billDiscountAmount: BigDecimal,
     cartTotal: BigDecimal,
     cartCountByProductId: Map<Long, BigDecimal>,
     printerState: PrinterState,
@@ -122,6 +129,10 @@ fun QuickBillScreen(
     onIncrementItem: (DraftCartItemEntity) -> Unit,
     onDecrementItem: (DraftCartItemEntity) -> Unit,
     onSetItemQty: (DraftCartItemEntity, String) -> Unit,
+    onApplyItemDiscount: (DraftCartItemEntity, String, String) -> Unit,
+    onClearItemDiscount: (DraftCartItemEntity) -> Unit,
+    onApplyBillDiscount: (String, String) -> Unit,
+    onClearBillDiscount: () -> Unit,
     onRemoveItem: (DraftCartItemEntity) -> Unit,
     onClearCart: () -> Unit,
     onCompleteBill: () -> Unit,
@@ -132,11 +143,13 @@ fun QuickBillScreen(
     BackHandler(onBack = onBack)
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedCategoryId by remember { mutableStateOf<Long?>(null) } // null = All
+    var selectedCategoryId by remember { mutableStateOf<Long?>(null) }
     var variationTarget by remember { mutableStateOf<ProductWithVariations?>(null) }
     var showCustomItemDialog by remember { mutableStateOf(false) }
     var showCartSheet by remember { mutableStateOf(false) }
     var editQtyTarget by remember { mutableStateOf<DraftCartItemEntity?>(null) }
+    var itemDiscountTarget by remember { mutableStateOf<DraftCartItemEntity?>(null) }
+    var showBillDiscountDialog by remember { mutableStateOf(false) }
     var confirmClearCart by remember { mutableStateOf(false) }
 
     val filteredProducts = remember(products, selectedCategoryId, searchQuery) {
@@ -152,6 +165,12 @@ fun QuickBillScreen(
     val totalUnitsLabel = remember(cartItems) {
         if (cartItems.isEmpty()) "0 items"
         else "${cartItems.size} ${if (cartItems.size == 1) "item" else "items"}"
+    }
+
+    val hasBillDiscount = billDiscount.isActive && billDiscountAmount > BigDecimal.ZERO
+    val billDiscButtonLabel = remember(hasBillDiscount, billDiscount, billDiscountAmount, settings.currencySymbol) {
+        if (!hasBillDiscount) "Discount"
+        else "-${MoneyMath.formatDiscountLabel(billDiscount.type, billDiscount.value, settings.currencySymbol)} (${MoneyMath.formatAmount(billDiscountAmount, settings.currencySymbol)})"
     }
 
     Scaffold(
@@ -357,7 +376,7 @@ fun QuickBillScreen(
                         }
                     }
 
-                    // Sticky Mobile Order Bar (hidden on wide split-pane where side panel is always visible)
+                    // Sticky Mobile Order Bar
                     if (!isWide) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -381,7 +400,10 @@ fun QuickBillScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
                                         Box(
                                             modifier = Modifier
                                                 .size(40.dp)
@@ -418,19 +440,31 @@ fun QuickBillScreen(
                                                 }
                                             }
                                             Text(
-                                                text = if (cartItems.isEmpty()) "Tap products to start" else "Tap to edit quantities",
+                                                text = if (cartItems.isEmpty()) "Tap products to start" else "Tap to edit qty & item disc.",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
 
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "TOTAL",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        if (hasBillDiscount) {
+                                            Text(
+                                                text = "Sub ${MoneyMath.formatAmount(cartSubtotal, settings.currencySymbol)}",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    textDecoration = TextDecoration.LineThrough
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "TOTAL",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                         Text(
                                             text = MoneyMath.formatAmount(cartTotal, settings.currencySymbol),
                                             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
@@ -439,34 +473,67 @@ fun QuickBillScreen(
                                     }
                                 }
 
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
 
-                                Button(
-                                    onClick = onCompleteBill,
-                                    enabled = cartItems.isNotEmpty() && !isProcessingCheckout,
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.tertiary,
-                                        contentColor = MaterialTheme.colorScheme.onTertiary
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(54.dp)
-                                        .testTag("complete_bill_button")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (isProcessingCheckout) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(22.dp),
-                                            strokeWidth = 2.5.dp,
-                                            color = MaterialTheme.colorScheme.onTertiary
-                                        )
-                                    } else {
-                                        Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = "Complete Bill",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                        )
+                                    // Easy 1-tap Total Bill Discount Button
+                                    Surface(
+                                        onClick = { showBillDiscountDialog = true },
+                                        enabled = cartItems.isNotEmpty(),
+                                        color = if (hasBillDiscount) MaterialTheme.colorScheme.tertiaryContainer
+                                        else MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = if (hasBillDiscount) MaterialTheme.colorScheme.onTertiaryContainer
+                                        else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier
+                                            .height(54.dp)
+                                            .testTag("billing_total_discount_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Icon(Icons.Filled.LocalOffer, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = if (hasBillDiscount) "-${MoneyMath.formatDiscountLabel(billDiscount.type, billDiscount.value, settings.currencySymbol)}" else "Discount",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = onCompleteBill,
+                                        enabled = cartItems.isNotEmpty() && !isProcessingCheckout,
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.tertiary,
+                                            contentColor = MaterialTheme.colorScheme.onTertiary
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(54.dp)
+                                            .testTag("complete_bill_button")
+                                    ) {
+                                        if (isProcessingCheckout) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                strokeWidth = 2.5.dp,
+                                                color = MaterialTheme.colorScheme.onTertiary
+                                            )
+                                        } else {
+                                            Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(20.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Complete Bill",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -512,12 +579,25 @@ fun QuickBillScreen(
                                             onIncrement = { onIncrementItem(item) },
                                             onDecrement = { onDecrementItem(item) },
                                             onTapQty = { editQtyTarget = item },
+                                            onTapDiscount = { itemDiscountTarget = item },
                                             onRemove = { onRemoveItem(item) }
                                         )
                                     }
                                 }
                             }
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                            // Bill-level discount row
+                            BillDiscountSummaryRow(
+                                subtotal = cartSubtotal,
+                                hasBillDiscount = hasBillDiscount,
+                                billDiscountLabel = billDiscButtonLabel,
+                                currencySymbol = settings.currencySymbol,
+                                enabled = cartItems.isNotEmpty(),
+                                onClick = { showBillDiscountDialog = true }
+                            )
+
+                            Spacer(Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -653,7 +733,7 @@ fun QuickBillScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height((cartItems.size * 78).coerceAtMost(320).dp)
+                            .height((cartItems.size * 108).coerceAtMost(320).dp)
                     ) {
                         items(cartItems, key = { it.id }) { item ->
                             CartLineRow(
@@ -662,12 +742,24 @@ fun QuickBillScreen(
                                 onIncrement = { onIncrementItem(item) },
                                 onDecrement = { onDecrementItem(item) },
                                 onTapQty = { editQtyTarget = item },
+                                onTapDiscount = { itemDiscountTarget = item },
                                 onRemove = { onRemoveItem(item) }
                             )
                         }
                     }
                 }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                BillDiscountSummaryRow(
+                    subtotal = cartSubtotal,
+                    hasBillDiscount = hasBillDiscount,
+                    billDiscountLabel = billDiscButtonLabel,
+                    currencySymbol = settings.currencySymbol,
+                    enabled = cartItems.isNotEmpty(),
+                    onClick = { showBillDiscountDialog = true }
+                )
+
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -704,6 +796,48 @@ fun QuickBillScreen(
         }
     }
 
+    // Per-Item Discount Dialog
+    itemDiscountTarget?.let { target ->
+        DiscountDialog(
+            title = "Item Discount",
+            subtitle = "${target.displayName} (${MoneyMath.formatQuantity(target.quantity)} × ${MoneyMath.formatAmount(target.unitPrice, settings.currencySymbol)})",
+            baseAmount = target.grossLineTotal,
+            currencySymbol = settings.currencySymbol,
+            initialType = target.discountType,
+            initialValue = target.discountValue,
+            onDismiss = { itemDiscountTarget = null },
+            onApply = { type, valStr ->
+                onApplyItemDiscount(target, type, valStr)
+                itemDiscountTarget = null
+            },
+            onRemove = {
+                onClearItemDiscount(target)
+                itemDiscountTarget = null
+            }
+        )
+    }
+
+    // Total Bill Discount Dialog
+    if (showBillDiscountDialog) {
+        DiscountDialog(
+            title = "Total Bill Discount",
+            subtitle = "Applies to bill subtotal (${MoneyMath.formatAmount(cartSubtotal, settings.currencySymbol)})",
+            baseAmount = cartSubtotal,
+            currencySymbol = settings.currencySymbol,
+            initialType = billDiscount.type,
+            initialValue = billDiscount.value,
+            onDismiss = { showBillDiscountDialog = false },
+            onApply = { type, valStr ->
+                onApplyBillDiscount(type, valStr)
+                showBillDiscountDialog = false
+            },
+            onRemove = {
+                onClearBillDiscount()
+                showBillDiscountDialog = false
+            }
+        )
+    }
+
     // Custom Item Dialog with Save to Menu switch
     if (showCustomItemDialog) {
         CustomItemDialog(
@@ -737,7 +871,7 @@ fun QuickBillScreen(
         AlertDialog(
             onDismissRequest = { confirmClearCart = false },
             title = { Text("Clear current bill?") },
-            text = { Text("All items in this open order will be removed.") },
+            text = { Text("All items and discounts in this open order will be removed.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearCart = false
@@ -839,6 +973,62 @@ fun QuickBillScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun BillDiscountSummaryRow(
+    subtotal: BigDecimal,
+    hasBillDiscount: Boolean,
+    billDiscountLabel: String,
+    currencySymbol: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (hasBillDiscount) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Subtotal", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = MoneyMath.formatAmount(subtotal, currencySymbol),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Bill Discount",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Surface(
+                onClick = onClick,
+                enabled = enabled,
+                color = if (hasBillDiscount) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = if (hasBillDiscount) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                shape = CircleShape,
+                modifier = Modifier.testTag("cart_bill_discount_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Icon(Icons.Filled.LocalOffer, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (hasBillDiscount) billDiscountLabel else "+ Add Discount",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -992,71 +1182,126 @@ private fun CartLineRow(
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
     onTapQty: () -> Unit,
+    onTapDiscount: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val lineTotal = MoneyMath.lineTotal(item.quantity, item.unitPrice)
+    val gross = item.grossLineTotal
+    val net = item.netLineTotal
+    val hasDisc = item.hasDiscount
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${MoneyMath.formatAmount(item.unitPrice, currencySymbol)} each = ${MoneyMath.formatAmount(lineTotal, currencySymbol)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        Column(modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (hasDisc) {
+                            Text(
+                                text = MoneyMath.formatAmount(gross, currencySymbol),
+                                style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.LineThrough),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = MoneyMath.formatAmount(net, currencySymbol),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Text(
+                                text = "${MoneyMath.formatAmount(item.unitPrice, currencySymbol)} each = ${MoneyMath.formatAmount(net, currencySymbol)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = onDecrement,
+                    modifier = Modifier.testTag("cart_dec_${item.id}")
+                ) {
+                    Icon(Icons.Filled.Remove, contentDescription = stringResource(R.string.cd_decrease_qty))
+                }
+
+                Surface(
+                    onClick = onTapQty,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text(
+                        text = MoneyMath.formatQuantity(item.quantity),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onIncrement,
+                    modifier = Modifier.testTag("cart_inc_${item.id}")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.cd_increase_qty))
+                }
+
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.testTag("cart_remove_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = stringResource(R.string.cd_remove),
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
             }
 
-            IconButton(
-                onClick = onDecrement,
-                modifier = Modifier.testTag("cart_dec_${item.id}")
+            // Easy per-item discount chip row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.Remove, contentDescription = stringResource(R.string.cd_decrease_qty))
-            }
-
-            Surface(
-                onClick = onTapQty,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Text(
-                    text = MoneyMath.formatQuantity(item.quantity),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-
-            IconButton(
-                onClick = onIncrement,
-                modifier = Modifier.testTag("cart_inc_${item.id}")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.cd_increase_qty))
-            }
-
-            IconButton(
-                onClick = onRemove,
-                modifier = Modifier.testTag("cart_remove_${item.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.DeleteOutline,
-                    contentDescription = stringResource(R.string.cd_remove),
-                    tint = MaterialTheme.colorScheme.error
-                )
+                Surface(
+                    onClick = onTapDiscount,
+                    color = if (hasDisc) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (hasDisc) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("cart_item_discount_${item.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Filled.LocalOffer, contentDescription = null, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (hasDisc) {
+                                "-${MoneyMath.formatDiscountLabel(item.discountType, item.discountValue, currencySymbol)} (-${MoneyMath.formatAmount(item.discountAmount, currencySymbol)})"
+                            } else {
+                                "Item Discount"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
             }
         }
     }

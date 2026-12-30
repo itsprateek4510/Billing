@@ -12,6 +12,8 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.local.ProductEntity
 import com.example.data.local.ProductVariationEntity
 import com.example.data.local.ThemeMode
+import com.example.util.DiscountTypes
+import com.example.util.MoneyMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -35,7 +37,7 @@ class BackupManager(
         runCatching {
             val root = JSONObject().apply {
                 put("app", "CartBill")
-                put("version", 1)
+                put("version", 2)
                 put("scope", scope.name)
                 put("exportedAtMillis", System.currentTimeMillis())
             }
@@ -94,12 +96,19 @@ class BackupManager(
                             put("quantity", item.quantity.stripTrailingZeros().toPlainString())
                             put("lineTotal", item.lineTotal.stripTrailingZeros().toPlainString())
                             put("isCustomItem", item.isCustomItem)
+                            put("discountType", item.discountType)
+                            put("discountValue", item.discountValue.stripTrailingZeros().toPlainString())
+                            put("discountAmount", item.discountAmount.stripTrailingZeros().toPlainString())
                         })
                     }
                     billArr.put(JSONObject().apply {
                         put("billNumber", b.billNumber)
                         put("createdAtMillis", b.createdAtMillis)
                         put("dateKey", b.dateKey)
+                        put("subtotalAmount", b.subtotalAmount.stripTrailingZeros().toPlainString())
+                        put("discountType", b.discountType)
+                        put("discountValue", b.discountValue.stripTrailingZeros().toPlainString())
+                        put("discountAmount", b.discountAmount.stripTrailingZeros().toPlainString())
                         put("totalAmount", b.totalAmount.stripTrailingZeros().toPlainString())
                         put("itemCount", b.itemCount)
                         put("shopNameSnapshot", b.shopNameSnapshot)
@@ -222,17 +231,27 @@ class BackupManager(
                     val billArr = root.optJSONArray("bills") ?: JSONArray()
                     for (i in 0 until billArr.length()) {
                         val bObj = billArr.getJSONObject(i)
+                        val totalAmt = bObj.getString("totalAmount").toBigDecimalOrNull() ?: BigDecimal.ZERO
+                        val subtotalAmt = if (bObj.has("subtotalAmount")) {
+                            bObj.optString("subtotalAmount").toBigDecimalOrNull() ?: totalAmt
+                        } else {
+                            totalAmt
+                        }
                         val newBillId = db.billDao().insertBill(
                             BillEntity(
                                 billNumber = bObj.getInt("billNumber"),
                                 createdAtMillis = bObj.getLong("createdAtMillis"),
                                 dateKey = bObj.getString("dateKey"),
-                                totalAmount = bObj.getString("totalAmount").toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                                totalAmount = totalAmt,
                                 itemCount = bObj.optInt("itemCount", 0),
                                 shopNameSnapshot = bObj.optString("shopNameSnapshot", "My Food Cart"),
                                 printStatus = bObj.optString("printStatus", BillEntity.PRINT_STATUS_PRINTED),
                                 printError = null,
-                                printCount = bObj.optInt("printCount", 0)
+                                printCount = bObj.optInt("printCount", 0),
+                                subtotalAmount = subtotalAmt,
+                                discountType = bObj.optString("discountType", DiscountTypes.NONE),
+                                discountValue = bObj.optString("discountValue", "0").toBigDecimalOrNull() ?: MoneyMath.ZERO,
+                                discountAmount = bObj.optString("discountAmount", "0").toBigDecimalOrNull() ?: MoneyMath.ZERO
                             )
                         )
                         val itemArr = bObj.optJSONArray("items") ?: JSONArray()
@@ -248,7 +267,10 @@ class BackupManager(
                                     unitPriceSnapshot = iObj.getString("unitPriceSnapshot").toBigDecimalOrNull() ?: BigDecimal.ZERO,
                                     quantity = iObj.getString("quantity").toBigDecimalOrNull() ?: BigDecimal.ONE,
                                     lineTotal = iObj.getString("lineTotal").toBigDecimalOrNull() ?: BigDecimal.ZERO,
-                                    isCustomItem = iObj.optBoolean("isCustomItem", false)
+                                    isCustomItem = iObj.optBoolean("isCustomItem", false),
+                                    discountType = iObj.optString("discountType", DiscountTypes.NONE),
+                                    discountValue = iObj.optString("discountValue", "0").toBigDecimalOrNull() ?: MoneyMath.ZERO,
+                                    discountAmount = iObj.optString("discountAmount", "0").toBigDecimalOrNull() ?: MoneyMath.ZERO
                                 )
                             )
                         }

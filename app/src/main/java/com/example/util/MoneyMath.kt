@@ -6,8 +6,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+object DiscountTypes {
+    const val NONE = "NONE"
+    const val PERCENT = "PERCENT"
+    const val AMOUNT = "AMOUNT"
+}
+
 object MoneyMath {
     val ZERO: BigDecimal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+    private val HUNDRED: BigDecimal = BigDecimal("100")
 
     fun parsePositiveDecimal(raw: String): BigDecimal? {
         val cleaned = raw.trim().replace(",", ".")
@@ -27,6 +34,54 @@ object MoneyMath {
 
     fun lineTotal(quantity: BigDecimal, unitPrice: BigDecimal): BigDecimal {
         return quantity.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP)
+    }
+
+    /**
+     * Computes exact discount money amount for either a line item or the total bill.
+     * Always clamped to [0, baseAmount] so totals can never become negative.
+     */
+    fun calculateDiscountAmount(
+        baseAmount: BigDecimal,
+        discountType: String,
+        discountValue: BigDecimal
+    ): BigDecimal {
+        if (baseAmount <= BigDecimal.ZERO || discountValue <= BigDecimal.ZERO) return ZERO
+        val computed = when (discountType) {
+            DiscountTypes.PERCENT -> {
+                val pct = discountValue.min(HUNDRED)
+                baseAmount.multiply(pct).divide(HUNDRED, 2, RoundingMode.HALF_UP)
+            }
+            DiscountTypes.AMOUNT -> discountValue.setScale(2, RoundingMode.HALF_UP)
+            else -> return ZERO
+        }
+        return computed.coerceIn(ZERO, baseAmount.setScale(2, RoundingMode.HALF_UP))
+    }
+
+    fun applyDiscount(
+        baseAmount: BigDecimal,
+        discountType: String,
+        discountValue: BigDecimal
+    ): BigDecimal {
+        val safeBase = baseAmount.setScale(2, RoundingMode.HALF_UP)
+        val disc = calculateDiscountAmount(safeBase, discountType, discountValue)
+        return safeBase.subtract(disc).max(ZERO).setScale(2, RoundingMode.HALF_UP)
+    }
+
+    fun formatDiscountLabel(
+        discountType: String,
+        discountValue: BigDecimal,
+        currencySymbol: String = ""
+    ): String {
+        return when (discountType) {
+            DiscountTypes.PERCENT -> "${formatQuantity(discountValue)}%"
+            DiscountTypes.AMOUNT -> formatAmount(discountValue, currencySymbol)
+            else -> ""
+        }
+    }
+
+    fun hasDiscount(discountType: String, discountValue: BigDecimal): Boolean {
+        return (discountType == DiscountTypes.PERCENT || discountType == DiscountTypes.AMOUNT) &&
+            discountValue > BigDecimal.ZERO
     }
 
     fun sum(values: Iterable<BigDecimal>): BigDecimal {

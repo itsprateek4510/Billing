@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.backup.BackupManager
 import com.example.data.backup.BackupScope
 import com.example.data.local.AppSettings
+import com.example.data.local.BillDiscountState
 import com.example.data.local.BillEntity
 import com.example.data.local.BillWithItems
 import com.example.data.local.CategoryEntity
@@ -22,6 +23,7 @@ import com.example.printer.DiscoveredPrinter
 import com.example.printer.EscPosFormatter
 import com.example.printer.PrinterState
 import com.example.printer.PrinterTransport
+import com.example.util.DiscountTypes
 import com.example.util.MoneyMath
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,9 +100,25 @@ class CartBillViewModel(
     val draftCartItems: StateFlow<List<DraftCartItemEntity>> = repository.draftCartItems
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val cartTotal: StateFlow<BigDecimal> = draftCartItems
-        .map { items -> MoneyMath.sum(items.map { MoneyMath.lineTotal(it.quantity, it.unitPrice) }) }
+    val draftBillDiscount: StateFlow<BillDiscountState> = repository.draftBillDiscount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BillDiscountState())
+
+    /** Sum of all line totals after per-item discounts, before total-bill discount. */
+    val cartSubtotal: StateFlow<BigDecimal> = draftCartItems
+        .map { items -> MoneyMath.sum(items.map { it.netLineTotal }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MoneyMath.ZERO)
+
+    val cartItemDiscountTotal: StateFlow<BigDecimal> = draftCartItems
+        .map { items -> MoneyMath.sum(items.map { it.discountAmount }) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MoneyMath.ZERO)
+
+    val cartBillDiscountAmount: StateFlow<BigDecimal> = combine(cartSubtotal, draftBillDiscount) { subtotal, disc ->
+        MoneyMath.calculateDiscountAmount(subtotal, disc.type, disc.value)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MoneyMath.ZERO)
+
+    val cartTotal: StateFlow<BigDecimal> = combine(cartSubtotal, draftBillDiscount) { subtotal, disc ->
+        MoneyMath.applyDiscount(subtotal, disc.type, disc.value)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MoneyMath.ZERO)
 
     val allBills: StateFlow<List<BillWithItems>> = repository.allBills
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -218,7 +236,6 @@ class CartBillViewModel(
         }
 
         val basePrice = if (parsedVariations.isNotEmpty()) {
-            // Keep lowest variation price as base display price
             MoneyMath.parseMoney(priceText) ?: parsedVariations.minOf { it.second }
         } else {
             MoneyMath.parseMoney(priceText) ?: run {
@@ -327,6 +344,57 @@ class CartBillViewModel(
             return
         }
         viewModelScope.launch { repository.updateCartItemQuantity(item, qty) }
+    }
+
+    fun applyItemDiscount(item: DraftCartItemEntity, type: String, valueText: String) {
+        val parsed = MoneyMath.parsePositiveDecimal(valueText)
+        if (parsed == null) {
+            emitMessage("Enter a valid discount greater than zero.")
+            return
+        }
+        if (type == DiscountTypes.PERCENT && parsed > BigDecimal("100")) {
+            emitMessage("Percentage discount cannot exceed 100%.")
+            return
+        }
+        if (type == DiscountTypes.AMOUNT && parsed > item.grossLineTotal) {
+            emitMessage("Discount cannot exceed the item price.")
+            return
+        }
+        viewModelScope.launch {
+            repository.setCartItemDiscount(item, type, parsed)
+        }
+    }
+
+    fun clearItemDiscount(item: DraftCartItemEntity) {
+        viewModelScope.launch { repository.clearCartItemDiscount(item) }
+    }
+
+    fun applyBillDiscount(type: String, valueText: String) {
+        val subtotal = cartSubtotal.value
+        if (subtotal <= BigDecimal.ZERO) {
+            emitMessage("Add items before applying a bill discount.")
+            return
+        }
+        val parsed = MoneyMath.parsePositiveDecimal(valueText)
+        if (parsed == null) {
+            emitMessage("Enter a valid discount greater than zero.")
+            return
+        }
+        if (type == DiscountTypes.PERCENT && parsed > BigDecimal("100")) {
+            emitMessage("Percentage discount cannot exceed 100%.")
+            return
+        }
+        if (type == DiscountTypes.AMOUNT && parsed > subtotal) {
+            emitMessage("Discount cannot exceed the bill subtotal.")
+            return
+        }
+        viewModelScope.launch {
+            repository.setBillDiscount(type, parsed)
+        }
+    }
+
+    fun clearBillDiscount() {
+        viewModelScope.launch { repository.clearBillDiscount() }
     }
 
     fun removeCartItem(item: DraftCartItemEntity) {
@@ -458,13 +526,8 @@ class CartBillViewModel(
     }
 
     // --- Printer Settings ---
-    fun startPrinterScan() {
-        printerManager.startScan()
-    }
-
-    fun stopPrinterScan() {
-        printerManager.stopScan()
-    }
+    fun startPrinterScan() = printerManager.startScan()
+    fun stopPrinterScan() = printerManager.stopScan()
 
     fun connectPrinter(printer: DiscoveredPrinter) {
         viewModelScope.launch {

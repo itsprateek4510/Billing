@@ -6,6 +6,8 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
+import com.example.util.DiscountTypes
+import com.example.util.MoneyMath
 import java.math.BigDecimal
 
 @Entity(tableName = "categories")
@@ -85,7 +87,11 @@ data class BillEntity(
     val shopNameSnapshot: String,
     val printStatus: String = PRINT_STATUS_PENDING,
     val printError: String? = null,
-    val printCount: Int = 0
+    val printCount: Int = 0,
+    val subtotalAmount: BigDecimal = totalAmount,
+    val discountType: String = DiscountTypes.NONE,
+    val discountValue: BigDecimal = MoneyMath.ZERO,
+    val discountAmount: BigDecimal = MoneyMath.ZERO
 ) {
     companion object {
         const val PRINT_STATUS_PENDING = "PENDING"
@@ -117,7 +123,10 @@ data class BillItemEntity(
     val unitPriceSnapshot: BigDecimal,
     val quantity: BigDecimal,
     val lineTotal: BigDecimal,
-    val isCustomItem: Boolean = false
+    val isCustomItem: Boolean = false,
+    val discountType: String = DiscountTypes.NONE,
+    val discountValue: BigDecimal = MoneyMath.ZERO,
+    val discountAmount: BigDecimal = MoneyMath.ZERO
 )
 
 data class BillWithItems(
@@ -139,8 +148,22 @@ data class DraftCartItemEntity(
     val unitPrice: BigDecimal,
     val quantity: BigDecimal,
     val isCustomItem: Boolean = false,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val discountType: String = DiscountTypes.NONE,
+    val discountValue: BigDecimal = MoneyMath.ZERO
 ) {
     val displayName: String
         get() = if (variationName.isNullOrBlank()) productName else "$productName ($variationName)"
+
+    val grossLineTotal: BigDecimal
+        get() = MoneyMath.lineTotal(quantity, unitPrice)
+
+    val discountAmount: BigDecimal
+        get() = MoneyMath.calculateDiscountAmount(grossLineTotal, discountType, discountValue)
+
+    val netLineTotal: BigDecimal
+        get() = MoneyMath.applyDiscount(grossLineTotal, discountType, discountValue)
+
+    val hasDiscount: Boolean
+        get() = MoneyMath.hasDiscount(discountType, discountValue) && discountAmount > BigDecimal.ZERO
 }

@@ -57,6 +57,9 @@ class MainActivity : ComponentActivity() {
             val allProducts by vm.allProducts.collectAsStateWithLifecycle()
             val activeProducts by vm.activeProducts.collectAsStateWithLifecycle()
             val cartItems by vm.draftCartItems.collectAsStateWithLifecycle()
+            val cartSubtotal by vm.cartSubtotal.collectAsStateWithLifecycle()
+            val billDiscount by vm.draftBillDiscount.collectAsStateWithLifecycle()
+            val billDiscountAmount by vm.cartBillDiscountAmount.collectAsStateWithLifecycle()
             val cartTotal by vm.cartTotal.collectAsStateWithLifecycle()
             val cartCountByProduct by vm.cartCountByProductId.collectAsStateWithLifecycle()
             val allBills by vm.allBills.collectAsStateWithLifecycle()
@@ -117,6 +120,9 @@ class MainActivity : ComponentActivity() {
                                     categories = categories,
                                     products = activeProducts,
                                     cartItems = cartItems,
+                                    cartSubtotal = cartSubtotal,
+                                    billDiscount = billDiscount,
+                                    billDiscountAmount = billDiscountAmount,
                                     cartTotal = cartTotal,
                                     cartCountByProductId = cartCountByProduct,
                                     printerState = printerState,
@@ -130,6 +136,10 @@ class MainActivity : ComponentActivity() {
                                     onIncrementItem = vm::incrementCartItem,
                                     onDecrementItem = vm::decrementCartItem,
                                     onSetItemQty = vm::setCartItemQuantity,
+                                    onApplyItemDiscount = vm::applyItemDiscount,
+                                    onClearItemDiscount = vm::clearItemDiscount,
+                                    onApplyBillDiscount = vm::applyBillDiscount,
+                                    onClearBillDiscount = vm::clearBillDiscount,
                                     onRemoveItem = vm::removeCartItem,
                                     onClearCart = vm::clearCart,
                                     onCompleteBill = vm::completeBill,

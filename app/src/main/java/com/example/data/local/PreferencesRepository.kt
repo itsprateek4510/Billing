@@ -8,13 +8,24 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.util.DiscountTypes
+import com.example.util.MoneyMath
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.math.BigDecimal
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "cartbill_settings")
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+data class BillDiscountState(
+    val type: String = DiscountTypes.NONE,
+    val value: BigDecimal = MoneyMath.ZERO
+) {
+    val isActive: Boolean
+        get() = MoneyMath.hasDiscount(type, value)
+}
 
 data class AppSettings(
     val shopName: String = "My Food Cart",
@@ -45,6 +56,8 @@ class PreferencesRepository(private val context: Context) {
         val FEED_LINES_AFTER_PRINT = intPreferencesKey("feed_lines_after_print")
         val EXTRA_TOP_BLANK_LINES = intPreferencesKey("extra_top_blank_lines")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DRAFT_BILL_DISCOUNT_TYPE = stringPreferencesKey("draft_bill_discount_type")
+        val DRAFT_BILL_DISCOUNT_VALUE = stringPreferencesKey("draft_bill_discount_value")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -66,7 +79,29 @@ class PreferencesRepository(private val context: Context) {
         )
     }
 
+    val draftBillDiscountFlow: Flow<BillDiscountState> = context.dataStore.data.map { prefs ->
+        val type = prefs[Keys.DRAFT_BILL_DISCOUNT_TYPE] ?: DiscountTypes.NONE
+        val value = prefs[Keys.DRAFT_BILL_DISCOUNT_VALUE]?.toBigDecimalOrNull() ?: MoneyMath.ZERO
+        BillDiscountState(type = type, value = value)
+    }
+
     suspend fun getSettings(): AppSettings = settingsFlow.first()
+
+    suspend fun getDraftBillDiscount(): BillDiscountState = draftBillDiscountFlow.first()
+
+    suspend fun setDraftBillDiscount(type: String, value: BigDecimal) {
+        context.dataStore.edit {
+            it[Keys.DRAFT_BILL_DISCOUNT_TYPE] = type
+            it[Keys.DRAFT_BILL_DISCOUNT_VALUE] = value.stripTrailingZeros().toPlainString()
+        }
+    }
+
+    suspend fun clearDraftBillDiscount() {
+        context.dataStore.edit {
+            it[Keys.DRAFT_BILL_DISCOUNT_TYPE] = DiscountTypes.NONE
+            it[Keys.DRAFT_BILL_DISCOUNT_VALUE] = "0"
+        }
+    }
 
     suspend fun updateShopName(name: String) {
         val cleaned = name.trim().ifEmpty { "My Food Cart" }

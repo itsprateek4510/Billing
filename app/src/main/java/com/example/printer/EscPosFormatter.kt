@@ -2,13 +2,14 @@ package com.example.printer
 
 import com.example.data.local.AppSettings
 import com.example.data.local.BillWithItems
+import com.example.util.DiscountTypes
 import com.example.util.MoneyMath
 import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
 
 /**
  * Formats minimal, ultra-clean ESC/POS receipts for 58mm (32 chars) and 80mm (48 chars) thermal printers.
- * Contains ONLY: Shop Name, Date, Time, Product Name, Quantity, Price, Total.
+ * Includes discount lines ONLY when discounts are actually applied.
  */
 object EscPosFormatter {
     private val CMD_INIT = byteArrayOf(0x1B, 0x40)
@@ -16,8 +17,6 @@ object EscPosFormatter {
     private val CMD_ALIGN_CENTER = byteArrayOf(0x1B, 0x61, 0x01)
     private val CMD_BOLD_ON = byteArrayOf(0x1B, 0x45, 0x01)
     private val CMD_BOLD_OFF = byteArrayOf(0x1B, 0x45, 0x00)
-    private val CMD_DOUBLE_ON = byteArrayOf(0x1D, 0x21, 0x11)
-    private val CMD_DOUBLE_OFF = byteArrayOf(0x1D, 0x21, 0x00)
     private val CMD_CUT_PARTIAL = byteArrayOf(0x1D, 0x56, 0x42, 0x00)
 
     fun columnsForWidth(paperWidthMm: Int): Int = if (paperWidthMm >= 80) 48 else 32
@@ -40,6 +39,11 @@ object EscPosFormatter {
             .map { if (it.code in 32..126) it else ' ' }
             .joinToString("")
             .trim()
+    }
+
+    private fun formatKeyValueRow(label: String, value: String, width: Int): String {
+        val spaces = (width - label.length - value.length).coerceAtLeast(1)
+        return label + " ".repeat(spaces) + value
     }
 
     private fun formatLineItemColumns(
@@ -122,8 +126,7 @@ object EscPosFormatter {
         sb.appendLine("Time: ${MoneyMath.formatReceiptTime(billWithItems.bill.createdAtMillis)}")
         sb.appendLine(divider)
 
-        val headerCols = formatLineItemColumns("PRODUCT", "QTY", "PRICE", width)
-        headerCols.forEach { sb.appendLine(it) }
+        formatLineItemColumns("PRODUCT", "QTY", "PRICE", width).forEach { sb.appendLine(it) }
         sb.appendLine()
 
         billWithItems.items.forEach { item ->
@@ -133,15 +136,39 @@ object EscPosFormatter {
                 "${item.productNameSnapshot} (${item.variationNameSnapshot})"
             }
             val qtyStr = MoneyMath.formatQuantity(item.quantity)
-            val priceStr = MoneyMath.formatAmount(item.lineTotal, currency)
+            val hasItemDisc = item.discountAmount > BigDecimal.ZERO &&
+                MoneyMath.hasDiscount(item.discountType, item.discountValue)
+            val grossLine = MoneyMath.lineTotal(item.quantity, item.unitPriceSnapshot)
+            val shownPrice = if (hasItemDisc) grossLine else item.lineTotal
+            val priceStr = MoneyMath.formatAmount(shownPrice, currency)
             formatLineItemColumns(displayName, qtyStr, priceStr, width).forEach { sb.appendLine(it) }
+            if (hasItemDisc) {
+                val discLabel = if (item.discountType == DiscountTypes.PERCENT) {
+                    "  Disc (${MoneyMath.formatQuantity(item.discountValue)}%)"
+                } else {
+                    "  Disc"
+                }
+                val discVal = "-${MoneyMath.formatAmount(item.discountAmount, currency)}"
+                sb.appendLine(formatKeyValueRow(discLabel, discVal, width))
+            }
         }
 
         sb.appendLine(divider)
-        val totalLabel = "TOTAL:"
-        val totalVal = MoneyMath.formatAmount(billWithItems.bill.totalAmount, currency)
-        val spaces = (width - totalLabel.length - totalVal.length).coerceAtLeast(1)
-        sb.appendLine(totalLabel + " ".repeat(spaces) + totalVal)
+        val bill = billWithItems.bill
+        val hasBillDisc = bill.discountAmount > BigDecimal.ZERO &&
+            MoneyMath.hasDiscount(bill.discountType, bill.discountValue)
+        if (hasBillDisc) {
+            sb.appendLine(formatKeyValueRow("SUBTOTAL:", MoneyMath.formatAmount(bill.subtotalAmount, currency), width))
+            val discLabel = if (bill.discountType == DiscountTypes.PERCENT) {
+                "DISCOUNT (${MoneyMath.formatQuantity(bill.discountValue)}%):"
+            } else {
+                "DISCOUNT:"
+            }
+            sb.appendLine(formatKeyValueRow(discLabel, "-${MoneyMath.formatAmount(bill.discountAmount, currency)}", width))
+            sb.appendLine(divider)
+        }
+        val totalVal = MoneyMath.formatAmount(bill.totalAmount, currency)
+        sb.appendLine(formatKeyValueRow("TOTAL:", totalVal, width))
 
         return sb.toString().trimEnd()
     }
@@ -191,16 +218,42 @@ object EscPosFormatter {
             }
             val safeName = sanitizeAscii(rawName)
             val qtyStr = MoneyMath.formatQuantity(item.quantity)
-            val priceStr = MoneyMath.formatAmount(item.lineTotal, safeCurrency)
+            val hasItemDisc = item.discountAmount > BigDecimal.ZERO &&
+                MoneyMath.hasDiscount(item.discountType, item.discountValue)
+            val grossLine = MoneyMath.lineTotal(item.quantity, item.unitPriceSnapshot)
+            val shownPrice = if (hasItemDisc) grossLine else item.lineTotal
+            val priceStr = MoneyMath.formatAmount(shownPrice, safeCurrency)
             formatLineItemColumns(safeName, qtyStr, priceStr, width).forEach { writeRawLine(it) }
+            if (hasItemDisc) {
+                val discLabel = if (item.discountType == DiscountTypes.PERCENT) {
+                    "  Disc (${MoneyMath.formatQuantity(item.discountValue)}%)"
+                } else {
+                    "  Disc"
+                }
+                val discVal = "-${MoneyMath.formatAmount(item.discountAmount, safeCurrency)}"
+                writeRawLine(formatKeyValueRow(discLabel, sanitizeAscii(discVal), width))
+            }
         }
 
         writeRawLine(divider)
+        val bill = billWithItems.bill
+        val hasBillDisc = bill.discountAmount > BigDecimal.ZERO &&
+            MoneyMath.hasDiscount(bill.discountType, bill.discountValue)
+        if (hasBillDisc) {
+            val subVal = sanitizeAscii(MoneyMath.formatAmount(bill.subtotalAmount, safeCurrency))
+            writeRawLine(formatKeyValueRow("SUBTOTAL:", subVal, width))
+            val discLabel = if (bill.discountType == DiscountTypes.PERCENT) {
+                "DISCOUNT (${MoneyMath.formatQuantity(bill.discountValue)}%):"
+            } else {
+                "DISCOUNT:"
+            }
+            val discVal = sanitizeAscii("-${MoneyMath.formatAmount(bill.discountAmount, safeCurrency)}")
+            writeRawLine(formatKeyValueRow(discLabel, discVal, width))
+            writeRawLine(divider)
+        }
         if (settings.boldTotal) out.write(CMD_BOLD_ON)
-        val totalLabel = "TOTAL:"
-        val totalVal = sanitizeAscii(MoneyMath.formatAmount(billWithItems.bill.totalAmount, safeCurrency))
-        val spaces = (width - totalLabel.length - totalVal.length).coerceAtLeast(1)
-        writeRawLine(totalLabel + " ".repeat(spaces) + totalVal)
+        val totalVal = sanitizeAscii(MoneyMath.formatAmount(bill.totalAmount, safeCurrency))
+        writeRawLine(formatKeyValueRow("TOTAL:", totalVal, width))
         if (settings.boldTotal) out.write(CMD_BOLD_OFF)
 
         repeat(settings.feedLinesAfterPrint) { out.write('\n'.code) }

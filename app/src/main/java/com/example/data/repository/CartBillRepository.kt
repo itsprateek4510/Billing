@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppSettings
-import com.example.data.local.BillEntity
+import com.example.data.local.BillDiscountState
 import com.example.data.local.BillItemEntity
 import com.example.data.local.BillWithItems
 import com.example.data.local.CategoryEntity
@@ -13,6 +13,7 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.local.ProductEntity
 import com.example.data.local.ProductVariationEntity
 import com.example.data.local.ProductWithVariations
+import com.example.util.DiscountTypes
 import com.example.util.MoneyMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -43,6 +44,7 @@ class CartBillRepository(
     val activeProducts: Flow<List<ProductWithVariations>> = productDao.observeActiveWithVariations()
     val allBills: Flow<List<BillWithItems>> = billDao.observeAllBillsWithItems()
     val draftCartItems: Flow<List<DraftCartItemEntity>> = draftCartDao.observeAll()
+    val draftBillDiscount: Flow<BillDiscountState> = prefs.draftBillDiscountFlow
     val settings: Flow<AppSettings> = prefs.settingsFlow
 
     fun observeBill(billId: Long): Flow<BillWithItems?> = billDao.observeBillWithItems(billId)
@@ -149,7 +151,6 @@ class CartBillRepository(
             draftCartDao.update(
                 existing.copy(
                     quantity = existing.quantity.add(BigDecimal.ONE),
-                    // Keep latest tapped price synced for current open order
                     unitPrice = variation?.price ?: product.sellingPrice,
                     productName = product.name,
                     variationName = variation?.name
@@ -225,12 +226,42 @@ class CartBillRepository(
         }
     }
 
+    suspend fun setCartItemDiscount(item: DraftCartItemEntity, type: String, value: BigDecimal) {
+        draftCartDao.update(
+            item.copy(
+                discountType = type,
+                discountValue = value.stripTrailingZeros()
+            )
+        )
+    }
+
+    suspend fun clearCartItemDiscount(item: DraftCartItemEntity) {
+        draftCartDao.update(
+            item.copy(
+                discountType = DiscountTypes.NONE,
+                discountValue = MoneyMath.ZERO
+            )
+        )
+    }
+
+    suspend fun setBillDiscount(type: String, value: BigDecimal) {
+        prefs.setDraftBillDiscount(type, value)
+    }
+
+    suspend fun clearBillDiscount() {
+        prefs.clearDraftBillDiscount()
+    }
+
     suspend fun removeCartItem(item: DraftCartItemEntity) {
         draftCartDao.delete(item)
+        if (draftCartDao.getAll().isEmpty()) {
+            prefs.clearDraftBillDiscount()
+        }
     }
 
     suspend fun clearCart() {
         draftCartDao.clearAll()
+        prefs.clearDraftBillDiscount()
     }
 
     // --- Atomic Bill Checkout ---
@@ -241,10 +272,14 @@ class CartBillRepository(
             return@withContext Result.failure(IllegalStateException("Cannot complete an empty bill."))
         }
         val settings = prefs.getSettings()
+        val billDiscountState = prefs.getDraftBillDiscount()
         val now = System.currentTimeMillis()
         val dateKey = MoneyMath.toDateKey(now)
         val billItems = cart.map { item ->
-            val lineTotal = MoneyMath.lineTotal(item.quantity, item.unitPrice)
+            val discAmt = item.discountAmount
+            val netTotal = item.netLineTotal
+            val effectiveType = if (item.hasDiscount) item.discountType else DiscountTypes.NONE
+            val effectiveVal = if (item.hasDiscount) item.discountValue else MoneyMath.ZERO
             BillItemEntity(
                 billId = 0L,
                 productId = item.productId,
@@ -252,20 +287,32 @@ class CartBillRepository(
                 variationNameSnapshot = item.variationName,
                 unitPriceSnapshot = item.unitPrice,
                 quantity = item.quantity,
-                lineTotal = lineTotal,
-                isCustomItem = item.isCustomItem
+                lineTotal = netTotal,
+                isCustomItem = item.isCustomItem,
+                discountType = effectiveType,
+                discountValue = effectiveVal,
+                discountAmount = discAmt
             )
         }
-        val grandTotal = MoneyMath.sum(billItems.map { it.lineTotal })
+        val subtotal = MoneyMath.sum(billItems.map { it.lineTotal })
+        val billDiscAmt = MoneyMath.calculateDiscountAmount(subtotal, billDiscountState.type, billDiscountState.value)
+        val hasBillDisc = billDiscountState.isActive && billDiscAmt > BigDecimal.ZERO
+        val grandTotal = MoneyMath.applyDiscount(subtotal, billDiscountState.type, billDiscountState.value)
+
         val billId = billDao.createBillTransaction(
             createdAtMillis = now,
             dateKey = dateKey,
+            subtotalAmount = subtotal,
+            discountType = if (hasBillDisc) billDiscountState.type else DiscountTypes.NONE,
+            discountValue = if (hasBillDisc) billDiscountState.value else MoneyMath.ZERO,
+            discountAmount = billDiscAmt,
             totalAmount = grandTotal,
             itemCount = billItems.size,
             shopNameSnapshot = settings.shopName,
             items = billItems
         )
         draftCartDao.clearAll()
+        prefs.clearDraftBillDiscount()
         val saved = billDao.getBillWithItems(billId)
             ?: return@withContext Result.failure(IllegalStateException("Bill saved but could not be reloaded."))
         Result.success(saved)
